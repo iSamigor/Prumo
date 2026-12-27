@@ -108,6 +108,8 @@ public sealed class SmartTrimSettings
     public bool PurgeStandbyList { get; set; }
     /// <summary>Purge the standby list when available memory drops below this (MB).</summary>
     public int PurgeBelowFreeMb { get; set; } = 1024;
+    /// <summary>When a game (High/Realtime CPU rule) starts: trim background working sets and drop the low-priority standby list once.</summary>
+    public bool CleanOnGameStart { get; set; }
     public List<string> Exclusions { get; set; } = new();
 }
 
@@ -181,6 +183,8 @@ public sealed class AppConfig
     public string? PerformancePlan { get; set; }
     /// <summary>Requested system timer resolution in 100 ns units (5000 = 0.5 ms); 0 = leave Windows alone.</summary>
     public int TimerResolution100ns { get; set; }
+    /// <summary>While a game (High/Realtime CPU rule) runs, set the active plan's EPP (AC) to 0 for the fastest boost response; restore afterwards.</summary>
+    public bool GameEppMaxPerformance { get; set; }
     public bool CloseToTray { get; set; } = true;
     /// <summary>UI theme: Azul, Claro or Preto.</summary>
     public string Theme { get; set; } = "Azul";

@@ -35,6 +35,17 @@ public static class MemoryTools
         catch { return false; }
     }
 
+    /// <summary>Drops only the low-priority standby pages (the cache Windows considers least important). Needs the same privilege as <see cref="PurgeStandbyList"/>.</summary>
+    public static bool PurgeLowPriorityStandbyList()
+    {
+        try
+        {
+            if (!EnablePrivilege("SeProfileSingleProcessPrivilege")) return false;
+            return ListCommand(MemoryPurgeLowPriorityStandbyList);
+        }
+        catch { return false; }
+    }
+
     /// <summary>
     /// "Limpar memória agora": the regions Mem Reduct cleans, in its order (working sets, system file
     /// cache, modified list, standby, combine identical pages, registry cache). Takes up to a few

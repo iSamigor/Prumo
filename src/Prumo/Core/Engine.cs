@@ -66,12 +66,15 @@ public sealed unsafe class Engine : IDisposable
     long _lastTrim = -1, _lastPurge = -10 * 60_000;
     readonly Queue<(int Pid, long Create, ulong Ws, string Exe)> _trimQueue = new();
     int _trimCount; ulong _trimBytes;
+    bool? _gameWasRunning;       // null until the first tick: a game already open at start does not trigger the game-start clean
+    bool _eppApplied; uint _eppOriginal; Guid _eppScheme;   // EPP=0 written while a game runs, to be put back afterwards
     bool _awake;                 // SetThreadExecutionState held for a "prevent sleep" rule
     bool _disposed;
     // "Manter rodando": programs waiting to be started again, and how often each was restarted lately.
     readonly List<(string Cmd, string? Dir, string Exe, long Due)> _restarts = new();
     readonly Dictionary<string, (int Count, long Since)> _restartHistory = new(StringComparer.OrdinalIgnoreCase);
     static string StateFile => Path.Combine(AppConfig.Dir, "plan-before.txt");
+    static string EppStateFile => Path.Combine(AppConfig.Dir, "epp-before.txt");
 
     // The UI edits Config on its own thread; the engine only reads this immutable copy, swapped on ConfigChanged.
     sealed record View(AppConfig Cfg, Dictionary<string, Guid?> PlanIds, RuleMatcher Matcher,
@@ -114,6 +117,19 @@ public sealed unsafe class Engine : IDisposable
             {
                 _planBefore = before;
                 if (PowerPlans.Active() is { } active && active != before) _planSet = active;
+            }
+        }
+        catch { }
+        // Same for EPP=0: a crash or a kill left it on a plan, put the original value back.
+        try
+        {
+            if (File.Exists(EppStateFile))
+            {
+                var parts = File.ReadAllText(EppStateFile).Split('\n', StringSplitOptions.TrimEntries);
+                if (parts.Length == 2 && Guid.TryParse(parts[0], out var scheme) && uint.TryParse(parts[1], out var old)
+                    && PowerPlans.GetAc(scheme, PowerPlans.SubProcessor, PowerPlans.PerfEpp) == 0)
+                    PowerPlans.SetAc(scheme, PowerPlans.SubProcessor, PowerPlans.PerfEpp, old);
+                File.Delete(EppStateFile);
             }
         }
         catch { }
@@ -260,6 +276,9 @@ public sealed unsafe class Engine : IDisposable
         ManualClean(procs, fgPid, parents, view);
         RunRestarts(now);
         UpdatePowerPlan(planRules, gameRunning);
+        ApplyGameEpp(gameRunning);
+        if (_gameWasRunning == false && gameRunning) GameStartClean(procs, fgPid, parents, view);
+        _gameWasRunning = gameRunning;
         if (keepAwake != _awake)
         {
             Native.SetThreadExecutionState(keepAwake ? Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED : Native.ES_CONTINUOUS);
@@ -853,6 +872,54 @@ public sealed unsafe class Engine : IDisposable
 
     static string PlanName(Guid id) => PowerPlans.List().FirstOrDefault(p => p.Id == id)?.Name ?? id.ToString();
 
+    /// <summary>While a game runs and the option is on: EPP (AC) of the active plan to 0, put back when it ends.</summary>
+    void ApplyGameEpp(bool gameRunning)
+    {
+        bool want = gameRunning && Live.GameEppMaxPerformance;
+        if (want && !_eppApplied)
+        {
+            if (PowerPlans.Active() is not { } active) return;
+            if (PowerPlans.GetAc(active, PowerPlans.SubProcessor, PowerPlans.PerfEpp) is not uint cur || cur == 0) return;
+            if (!PowerPlans.SetAc(active, PowerPlans.SubProcessor, PowerPlans.PerfEpp, 0)) return;
+            _eppScheme = active; _eppOriginal = cur; _eppApplied = true;
+            try { File.WriteAllText(EppStateFile, $"{active}\n{cur}"); } catch { }
+            _log.Add(EventKind.PowerPlan, 0, "prumo.exe", $"Modo jogo: EPP do processador {cur} → 0 (resposta máxima) em {PlanName(active)}");
+        }
+        else if (!want) RestoreEpp();
+    }
+
+    void RestoreEpp()
+    {
+        if (!_eppApplied) return;
+        _eppApplied = false;
+        // Only undo our own change: if something else changed EPP since, leave it.
+        if (PowerPlans.GetAc(_eppScheme, PowerPlans.SubProcessor, PowerPlans.PerfEpp) == 0)
+            PowerPlans.SetAc(_eppScheme, PowerPlans.SubProcessor, PowerPlans.PerfEpp, _eppOriginal);
+        try { File.Delete(EppStateFile); } catch { }
+        _log.Add(EventKind.PowerPlan, 0, "prumo.exe", $"EPP do processador de volta para {_eppOriginal} em {PlanName(_eppScheme)}");
+    }
+
+    /// <summary>ISLC-style clean when a game opens: queue the usual background trims and drop the low-priority standby list.</summary>
+    void GameStartClean(List<RawProcess> procs, int fgPid, Dictionary<int, (int Parent, long Create)> parents, View view)
+    {
+        var st = view.Cfg.SmartTrim;
+        if (!st.CleanOnGameStart) return;
+        ulong min = (ulong)Math.Max(1, st.MinProcessMb) << 20;
+        _trimQueue.Clear(); _trimCount = 0; _trimBytes = 0;
+        int queued = 0;
+        foreach (var p in procs)
+            if (p.WorkingSet >= min && TrimCandidate(p, fgPid, parents, view))
+            {
+                _trimQueue.Enqueue((p.Pid, p.CreateTime, p.WorkingSet, p.Name));
+                queued++;
+            }
+        ulong standby = MemoryTools.StandbyBytes();
+        bool purged = MemoryTools.PurgeLowPriorityStandbyList();
+        _log.Add(EventKind.Memory, 0, "prumo.exe",
+            $"Limpeza ao abrir o jogo: {queued} processos em segundo plano para liberar memória" +
+            (purged ? $", lista de espera (baixa prioridade) limpa (~{standby >> 20} MB de cache)" : " (não consegui limpar a lista de espera)"));
+    }
+
     // ------------------------------------------------------- process snapshot
 
     readonly record struct RawProcess(int Pid, int ParentPid, string Name, uint SessionId, long CreateTime,
@@ -966,6 +1033,7 @@ public sealed unsafe class Engine : IDisposable
             if (back is not null) PowerPlans.SetActive(back.Value);
         }
         try { File.Delete(StateFile); } catch { }
+        RestoreEpp();
         if (_timerSet != 0) Native.NtSetTimerResolution(_timerSet, false, out _);
         _sampler?.Dispose();
     }

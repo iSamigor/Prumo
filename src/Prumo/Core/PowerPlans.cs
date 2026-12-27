@@ -73,4 +73,23 @@ public static unsafe class PowerPlans
         List().FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase))?.Id;
 
     public static bool SetActive(Guid id) => Native.PowerSetActiveScheme(0, ref id) == 0;
+
+    // Processor power management subgroup and its Energy Performance Preference (EPP): 0 = max performance, 100 = max efficiency.
+    public static readonly Guid SubProcessor = new("54533251-82be-4824-96c1-47b60b740d00");
+    public static readonly Guid PerfEpp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+
+    /// <summary>AC value of a power setting in a scheme, or null when it does not exist there.</summary>
+    public static uint? GetAc(Guid scheme, Guid subGroup, Guid setting)
+    {
+        uint v = 0;
+        return Native.PowerReadACValueIndex(0, ref scheme, ref subGroup, ref setting, out v) == 0 ? v : null;
+    }
+
+    /// <summary>Writes an AC value; when the scheme is the active one it is re-applied so the change takes effect now.</summary>
+    public static bool SetAc(Guid scheme, Guid subGroup, Guid setting, uint value)
+    {
+        if (Native.PowerWriteACValueIndex(0, ref scheme, ref subGroup, ref setting, value) != 0) return false;
+        if (Active() == scheme) SetActive(scheme);
+        return true;
+    }
 }

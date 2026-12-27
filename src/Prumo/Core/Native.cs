@@ -141,6 +141,12 @@ internal static unsafe class Native
     [DllImport("powrprof.dll", CharSet = CharSet.Unicode)]
     public static extern uint PowerReadFriendlyName(nint root, ref Guid scheme, nint subGroup, nint setting, byte* buffer, ref uint size);
 
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerReadACValueIndex(nint root, ref Guid scheme, ref Guid subGroup, ref Guid setting, out uint value);
+
+    [DllImport("powrprof.dll")]
+    public static extern uint PowerWriteACValueIndex(nint root, ref Guid scheme, ref Guid subGroup, ref Guid setting, uint value);
+
     [DllImport("kernel32.dll")]
     public static extern nint LocalFree(nint p);
 
