@@ -24,6 +24,14 @@ public partial class App : Application
         base.OnStartup(e);
         bool exitRequest = e.Args.Contains("--exit", StringComparer.OrdinalIgnoreCase);
 
+        // Started by the updater: wait for the old instance to exit (releasing the mutex and putting the plan back).
+        for (int i = 0; i < e.Args.Length - 1; i++)
+            if (e.Args[i].Equals("--update-wait", StringComparison.OrdinalIgnoreCase) && int.TryParse(e.Args[i + 1], out var oldPid)
+                && oldPid > 0 && oldPid != Environment.ProcessId)
+            {
+                try { using var old = System.Diagnostics.Process.GetProcessById(oldPid); old.WaitForExit(15000); } catch { }
+            }
+
         _mutex = new Mutex(true, MutexName, out bool first);
         if (!first || exitRequest)
         {
@@ -40,6 +48,8 @@ public partial class App : Application
             MessageBox.Show(ex.Exception.ToString(), "Prumo: erro", MessageBoxButton.OK, MessageBoxImage.Error);
             ex.Handled = true;
         };
+
+        Updater.CleanupOldExe(Environment.ProcessPath);   // Prumo.exe.old left by an in-app update
 
         SecureStore.HardenDirectory(AppConfig.Dir);   // config.json drives an elevated process: only admins may write here
         var log = new ActivityLog();
@@ -74,6 +84,32 @@ public partial class App : Application
         bool toTray = e.Args.Contains("--tray", StringComparer.OrdinalIgnoreCase);
         if (!toTray) ShowWindow();
         else Themes.ApplyTitleBar(_window);
+
+        // Once at startup, in the background: only warns (log + tray balloon); installing is a click in Ajustes.
+        if (Environment.GetEnvironmentVariable("PRUMO_HOME") is not { Length: > 0 })
+            _ = CheckUpdatesOnStartup(log);
+    }
+
+    async Task CheckUpdatesOnStartup(ActivityLog log)
+    {
+        try
+        {
+            await Task.Delay(8000).ConfigureAwait(false);
+            var info = await Updater.CheckAsync().ConfigureAwait(false);
+            if (info is null) return;
+            var seenFile = Path.Combine(AppConfig.Dir, ".notified-update");
+            string seen = "";
+            try { seen = File.ReadAllText(seenFile).Trim(); } catch { }
+            if (string.Equals(seen, info.Tag, StringComparison.OrdinalIgnoreCase)) return;   // already told about this version
+            try { File.WriteAllText(seenFile, info.Tag); } catch { }
+            _ = Dispatcher.BeginInvoke(() =>
+            {
+                log.Add(EventKind.Info, 0, "prumo.exe", $"Nova versão disponível: {info.Tag} (instalada {Updater.Current}). Vá em Ajustes > Atualizações para instalar.");
+                _tray?.Notify("Prumo", $"Nova versão {info.Tag} disponível. Abra Ajustes > Atualizações para instalar.");
+                _window?.SetUpdateAvailable(info);
+            });
+        }
+        catch { /* offline or rate limit: try again next start */ }
     }
 
     /// <summary>Turns on every setting that helps games and adds a rule per game library (installer option).</summary>
@@ -109,7 +145,9 @@ public partial class App : Application
         config.ForegroundBoost.Enabled = true;
         config.SmartTrim.TrimWorkingSets = true;
         config.SmartTrim.PurgeStandbyList = true;
+        config.SmartTrim.CleanOnGameStart = true;
         config.TimerResolution100ns = 5_000;
+        config.GameEppMaxPerformance = true;
         config.Save();
         log.Add(EventKind.Info, 0, "prumo.exe", $"Otimizações para jogos ligadas ({added} regras de bibliotecas de jogos)");
     }

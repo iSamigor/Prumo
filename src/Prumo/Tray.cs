@@ -46,6 +46,9 @@ public sealed class Tray : IDisposable
         _icon.Visible = true;
     }
 
+    public void Notify(string title, string text) =>
+        _icon.ShowBalloonTip(5000, title, text, Forms.ToolTipIcon.None);
+
     void ToggleProBalance()
     {
         _engine.Config.ProBalance.Enabled = !_engine.Config.ProBalance.Enabled;

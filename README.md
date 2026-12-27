@@ -26,7 +26,7 @@ Sem tela de propaganda na inicialização, sem conta, sem telemetria.
 - **Vigia**: se um programa passar de X% de CPU ou X MB de RAM por um tempo, registra, reduz a prioridade, libera memória, reinicia ou fecha
 - **IdleSaver**: plano de energia econômico quando o PC fica parado
 
-**Desempenho**: boost do programa em primeiro plano, modo desempenho (mantém um plano de energia), SmartTrim (libera memória de processos em segundo plano e limpa a lista de espera quando a RAM aperta) e resolução do timer do sistema.
+**Desempenho**: boost do programa em primeiro plano, modo desempenho (mantém um plano de energia), SmartTrim (libera memória de processos em segundo plano e limpa a lista de espera quando a RAM aperta), **limpeza de memória ao abrir um jogo** (trim dos processos em segundo plano e lista de espera de baixa prioridade, estilo ISLC), **EPP 0 durante o jogo** (resposta máxima do processador, estilo ParkControl, com o valor original devolvido ao fechar) e resolução do timer do sistema.
 
 **Limpeza** (o que vale a pena do Mem Reduct e do Microsoft PC Manager):
 - **Limpar memória agora**: memória de programas em segundo plano, cache de arquivos do sistema, lista modificada, lista de espera (só baixa prioridade ou toda), páginas iguais e cache do registro; nunca mexe no programa em foco nem em jogos com regra. Também pelo ícone da bandeja, pelo atalho **Ctrl+F1** e sozinho quando a RAM passa de X%
@@ -57,6 +57,12 @@ Opções:
 - `-Uninstall` (com `-KeepConfig` para guardar a configuração): remove o Prumo
 
 Na primeira vez, se existir um `prolasso.ini`, as regras e o ProBalance do Process Lasso são importados.
+
+## Atualizações
+
+Em **Ajustes > Atualizações**, "Procurar atualizações" consulta a última release do GitHub; se houver uma versão nova, "Atualizar para vX.Y.Z" baixa o zip, troca o `Prumo.exe` em uso (renomeando o antigo para `Prumo.exe.old`) e reinicia o Prumo já atualizado — regras e ajustes continuam os mesmos. Ao abrir, o Prumo também verifica sozinho uma vez e só avisa (Registro e balão na bandeja); instalar só acontece quando você clica. A primeira instalação (ou a atualização de uma versão anterior à 0.4.0, que ainda não tem o atualizador) continua sendo pelo `tools\install.ps1`.
+
+Para publicar uma versão: suba a `<Version>` do `src\Prumo\Prumo.csproj`, faça commit e rode `powershell -ExecutionPolicy Bypass -File tools\release.ps1` (compila, gera `Prumo-<versão>-win-x64.zip`, cria a tag e publica a release com `gh`).
 
 ## Configuração
 

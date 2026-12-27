@@ -508,6 +508,8 @@ public partial class MainWindow : Window
         TrimInterval.Text = st.IntervalMinutes.ToString();
         PurgeOn.IsChecked = st.PurgeStandbyList;
         PurgeBelow.Text = st.PurgeBelowFreeMb.ToString();
+        TrimOnGameStart.IsChecked = st.CleanOnGameStart;
+        GameEpp.IsChecked = c.GameEppMaxPerformance;
 
         TimerRes.ItemsSource = TimerChoices.Select(t => t.Label).ToList();
         int idx = Array.FindIndex(TimerChoices, t => t.Value == c.TimerResolution100ns);
@@ -539,6 +541,8 @@ public partial class MainWindow : Window
         st.IntervalMinutes = (int)Num(TrimInterval, st.IntervalMinutes, 1, 1440);
         st.PurgeStandbyList = PurgeOn.IsChecked == true;
         st.PurgeBelowFreeMb = (int)Num(PurgeBelow, st.PurgeBelowFreeMb, 64, 65_536);
+        st.CleanOnGameStart = TrimOnGameStart.IsChecked == true;
+        c.GameEppMaxPerformance = GameEpp.IsChecked == true;
         c.TimerResolution100ns = TimerRes.SelectedIndex is >= 0 and var i && i < TimerChoices.Length ? TimerChoices[i].Value : 0;
         _engine.ConfigChanged();
         LoadPerformance();
@@ -687,7 +691,99 @@ public partial class MainWindow : Window
         LassoState.Text = Process.GetProcessesByName("ProcessGovernor").Length > 0
             ? "O Process Lasso ainda está rodando: os dois vão brigar pelas mesmas prioridades. Feche-o ou desative a inicialização dele."
             : File.Exists(ProcessLassoImport.IniPath) ? "prolasso.ini encontrado." : "prolasso.ini não encontrado.";
+        UpdateVersion.Text = $"Versão instalada: {Updater.Current}";
+        if (_updateFound is { } found && !_updateBusy) ShowUpdateFound(found);
         _loading = false;
+    }
+
+    // ------------------------------------------------------------- updates
+
+    UpdateInfo? _updateFound;
+    bool _updateBusy;
+
+    void ShowUpdateFound(UpdateInfo u)
+    {
+        _updateFound = u;
+        UpdateState.Text = $"Nova versão disponível: {u.Tag}";
+        UpdateInstallButton.Content = $"Atualizar para {u.Tag}";
+        UpdateInstallButton.Visibility = Visibility.Visible;
+        UpdateNotes.Text = u.Notes;
+        UpdateNotes.Visibility = string.IsNullOrWhiteSpace(u.Notes) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>Called by the background check at startup: shows the new version, does not download anything.</summary>
+    public void SetUpdateAvailable(UpdateInfo info)
+    {
+        if (_updateBusy) return;
+        UpdateVersion.Text = $"Versão instalada: {Updater.Current}";
+        ShowUpdateFound(info);
+    }
+
+    async void UpdateCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateBusy) return;
+        _updateBusy = true;
+        UpdateCheckButton.IsEnabled = false;
+        UpdateInstallButton.Visibility = Visibility.Collapsed;
+        UpdateNotes.Visibility = Visibility.Collapsed;
+        UpdateState.Text = "Procurando atualizações...";
+        try
+        {
+            var info = await Updater.CheckAsync();
+            if (info is null)
+            {
+                _updateFound = null;
+                UpdateState.Text = $"Você está na versão mais recente ({Updater.Current}).";
+            }
+            else ShowUpdateFound(info);
+        }
+        catch (Exception ex)
+        {
+            UpdateState.Text = "Não consegui verificar agora: " + ex.Message;
+        }
+        finally
+        {
+            _updateBusy = false;
+            UpdateCheckButton.IsEnabled = true;
+        }
+    }
+
+    async void UpdateInstall_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updateBusy || _updateFound is not { } info) return;
+        var exe = Environment.ProcessPath;
+        if (exe is null) return;
+        if (MessageBox.Show($"Baixar e instalar o Prumo {info.Tag}? O Prumo vai fechar e abrir de novo já atualizado; as regras e os ajustes continuam os mesmos.",
+                "Prumo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _updateBusy = true;
+        UpdateCheckButton.IsEnabled = false;
+        UpdateInstallButton.IsEnabled = false;
+        UpdateState.Text = $"Baixando {info.AssetName}...";
+        try
+        {
+            var zip = await Updater.DownloadAsync(info);
+            UpdateState.Text = "Instalando...";
+            await Task.Run(() => Updater.ApplyUpdate(zip, exe));
+            try { Directory.Delete(Path.GetDirectoryName(zip)!, true); } catch { }
+            _log.Add(EventKind.Info, 0, "prumo.exe", $"Atualizando para {info.Tag}: {info.AssetName} baixado, o Prumo vai reiniciar");
+            Updater.RestartInto(exe, Environment.ProcessId);
+            AllowClose = true;
+            Application.Current.Shutdown();
+            return;
+        }
+        catch (Exception ex)
+        {
+            _log.Add(EventKind.RuleFailed, 0, "prumo.exe", "Atualização falhou: " + ex.Message);
+            MessageBox.Show("Não consegui atualizar: " + ex.Message + "\n\nSe o Prumo estiver em C:\\Program Files, feche e abra como administrador e tente de novo, ou rode tools\\install.ps1.",
+                "Prumo", MessageBoxButton.OK, MessageBoxImage.Warning);
+            UpdateState.Text = "A atualização falhou.";
+        }
+        finally
+        {
+            _updateBusy = false;
+            UpdateCheckButton.IsEnabled = true;
+            UpdateInstallButton.IsEnabled = true;
+        }
     }
 
     void Autostart_Click(object sender, RoutedEventArgs e)
